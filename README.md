@@ -46,7 +46,7 @@
 Відкрийте термінал і виконайте команди:
 
 ```bash
-git clone <URL_ВАШОГО_РЕПОЗИТОРІЮ>
+git clone https://github.com/KhrystynaYando/lab6-url-shortener.git
 cd lab6-url-shortener
 ```
 
