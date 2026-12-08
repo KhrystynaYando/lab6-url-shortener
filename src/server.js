@@ -1,67 +1,87 @@
-require('dotenv').config(); // завантажуємо змінні середовища з файлу .env
-const fs = require('fs'); 
+
+require('dotenv').config();
+const fs = require('fs');
 const path = require('path');
-const express = require('express'); // підключаємо бібліотеку express для створення веб-сервера
-const YAML = require('yaml'); // підключаємо бібліотеку yaml для парсингу файлу openapi.yaml
-const swaggerUi = require('swagger-ui-express'); // підключаємо бібліотеку swagger-ui-express для відображення документації API у веб-браузері
+const express = require('express');
+const YAML = require('yaml');
+const swaggerUi = require('swagger-ui-express');
 
-const db = require('./db'); // підключаємо модуль для роботи з базою даних PostgreSQL
-const linksRouter = require('./routes/links'); // підключаємо маршрутизатор для обробки запитів до /api/links
+const db = require('./db');
+const linksRouter = require('./routes/links');
 
-const app = express(); // створюємо екземпляр веб-сервера express
-const PORT = process.env.PORT || 8080; // встановлюємо порт для веб-сервера, використовуючи змінну середовища PORT або 8080 за замовчуванням
+// Створення Express-сервера та визначення порту
+const app = express();
+const PORT = process.env.PORT || 8080;
 
-const specPath = path.join(__dirname, '..', 'openapi.yaml'); // визначаємо шлях до файлу openapi.yaml, який містить специфікацію API
-const openApiSpec = YAML.parse(fs.readFileSync(specPath, 'utf8')); // читаємо та парсимо файл openapi.yaml, щоб отримати об'єкт специфікації API
+// Читання та парсинг OpenAPI-специфікації з файлу openapi.yaml
+const specPath = path.join(__dirname, '..', 'openapi.yaml');
+const openApiSpec = YAML.parse(fs.readFileSync(specPath, 'utf8'));
 
-app.use((req, res, next) => { // app.use() використовується для підключення проміжного програмного забезпечення (middleware) до веб-сервера express.
-  const start = Date.now(); // зберігаємо час початку обробки запиту, щоб виміряти час виконання запиту
-  res.on('finish', () => { // додаємо обробник події 'finish' для відповіді, щоб вивести інформацію про запит після його завершення
-    console.log(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - start}ms`); 
+// Створення middleware для логування HTTP-запитів
+app.use((req, res, next) => {
+  const start = Date.now();
+  res.on('finish', () => {
+    console.log(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - start}ms`);
   });
-  next(); // викликаємо next(), щоб передати управління наступному проміжному програмному забезпеченню або маршруту у ланцюжку обробки запиту
+  next();
 });
-app.use(express.json()); // підключаємо middleware express.json() для автоматичного розбору JSON у тілі запиту та доступу до нього через req.body
 
-app.use('/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));// підключаємо middleware swagger-ui-express для відображення документації API у веб-браузері за адресою /docs.
-app.get('/openapi.json', (req, res) => res.json(openApiSpec)); // створюємо маршрут GET /openapi.json, який повертає специфікацію API у форматі JSON, щоб клієнти могли отримати її безпосередньо
+// Підключення middleware для обробки JSON у тілі запитів
+app.use(express.json());
 
-app.get('/health', async (req, res) => { // створюємо маршрут GET /health для перевірки стану сервера та підключення до бази даних
+// Підключення Swagger UI для перегляду документації API
+app.use('/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+
+// Створення маршруту для отримання OpenAPI-специфікації у форматі JSON
+app.get('/openapi.json', (req, res) => res.json(openApiSpec));
+
+// Створення маршруту для перевірки стану сервера та підключення до бази даних
+app.get('/health', async (req, res) => {
   try {
-    await db.one('SELECT 1 AS ok'); // виконуємо простий SQL-запит до бази даних, щоб перевірити, чи підключення до неї успішне
+    await db.one('SELECT 1 AS ok');
     res.status(200).json({ status: 'ok', database: 'connected' });
   } catch {
     res.status(503).json({ status: 'error', database: 'disconnected' });
   }
 });
 
-app.use('/api/links', linksRouter); // підключаємо маршрутизатор linksRouter для обробки запитів до /api/links, що дозволяє створювати та отримувати короткі посилання через API
+// Підключення маршрутизатора для роботи з короткими посиланнями
+app.use('/api/links', linksRouter);
 
-app.get('/:code', async (req, res) => { // створюємо маршрут GET /:code для обробки запитів на короткі посилання, де :code є динамічним параметром, що представляє код короткого посилання
-  const row = await db.oneOrNone( // виконуємо SQL-запит до бази даних, щоб знайти рядок з таблиці links, де code відповідає значенню req.params.code. Якщо рядок не знайдено, повертається null.
-    'UPDATE links SET clicks = clicks + 1 WHERE code = $1 RETURNING original_url', // SQL-запит оновлює кількість кліків (clicks) для відповідного коду короткого посилання та повертає оригінальний URL (original_url) для редиректу.
-    [req.params.code] // передаємо значення коду короткого посилання як параметр до SQL-запиту, щоб уникнути SQL-ін'єкцій та забезпечити безпеку запиту
+// Створення маршруту для перенаправлення за коротким кодом
+app.get('/:code', async (req, res) => {
+  const row = await db.oneOrNone(
+    'UPDATE links SET clicks = clicks + 1 WHERE code = $1 RETURNING original_url',
+    [req.params.code]
   );
 
-  if (!row) { // перевіряємо, чи знайдено рядок у базі даних. Якщо row є null, це означає, що коротке посилання з таким кодом не існує.
+  // Перевірка наявності короткого посилання в базі даних
+  if (!row) {
     return res.status(404).json({ error: 'Коротке посилання не знайдено' });
   }
 
+  // Перенаправлення користувача на оригінальну адресу зі статусом 302
   return res.redirect(302, row.original_url);
 });
 
-app.use((req, res) => { // обробник для всіх невизначених маршрутів, який повертає помилку 404 Not Found у форматі JSON
+// Створення обробника для всіх невизначених маршрутів (404 Not Found)
+app.use((req, res) => {
   res.status(404).json({ error: 'Маршрут не знайдено' });
 });
 
-app.use((err, req, res, next) => { // обробник помилок, який перехоплює будь-які помилки, що виникають під час обробки запитів, і повертає відповідь з кодом 500 Internal Server Error у форматі JSON
+// Створення middleware для централізованої обробки помилок
+app.use((err, req, res, next) => {
+  // Обробка помилки некоректного JSON
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Некоректний формат JSON у тілі запиту' });
   }
+
+  // Виведення інших помилок у консоль та повернення відповіді 500
   console.error(err);
   res.status(500).json({ error: 'Внутрішня помилка сервера' });
 });
 
+// Запуск Express-сервера на заданому порту
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
   console.log(`Swagger UI available at http://localhost:${PORT}/docs`);
